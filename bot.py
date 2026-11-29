@@ -79,7 +79,13 @@ class Bot:
             if self.dry:
                 print(f"[ПРОБНО] ответила бы: {kind}", flush=True)
             else:
-                await self.c.send_message(chat, reply, link_preview=False)
+                parts = texts.split(reply)
+                for i, part in enumerate(parts):
+                    if i:
+                        await asyncio.sleep(1.2)  # по очереди, как живой человек
+                    # **жирный** и `номер` (нажатием копируется); превью ссылки — только у каталога
+                    await self.c.send_message(chat, part, parse_mode="md",
+                                              link_preview=(i == 0 and texts.CATALOG in part))
                 self.sent += 1
                 print(f"отправлено: {kind} (всего за запуск: {self.sent})", flush=True)
             self.done[chat] = time.time()

@@ -35,4 +35,8 @@ assert not is_person(User(id=4, first_name="D", is_self=True))       # вы са
 assert not is_person(None)
 
 assert texts.CATALOG in texts.GREETING
+
+# «---» делит на отдельные сообщения
+assert texts.split("а\n---\nб\n\n---\n\nв") == ["а", "б", "в"]
+assert texts.split("одно сообщение") == ["одно сообщение"]
 print("Все проверки пройдены ✅")

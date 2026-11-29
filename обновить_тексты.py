@@ -27,8 +27,8 @@ if __name__ == "__main__":
     for name in PARTS.values():
         if not parts.get(name):
             sys.exit(f"В файле нет раздела для {name}")
-        if len(parts[name]) > 4000:
-            sys.exit(f"{name}: текст длиннее 4000 символов — Telegram не отправит")
+        if any(len(p) > 4000 for p in parts[name].split("\n---\n")):
+            sys.exit(f"{name}: одно из сообщений длиннее 4000 символов — Telegram не отправит")
     for name, value in parts.items():
         subprocess.run(["gh", "secret", "set", name, "-R", REPO], input=value.encode("utf-8"), check=True)
         print(f"{name}: сохранено ({len(value)} символов)")

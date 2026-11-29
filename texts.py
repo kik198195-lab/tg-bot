@@ -26,3 +26,16 @@ ORDER_THANKS = os.environ.get("TG_ORDER_THANKS", "").strip() or (
     "Спасибо за заказ! 💛\n"
     "Я получила его и скоро отвечу вам лично."
 )
+
+
+def split(text):
+    """Строка «---» делит текст на отдельные сообщения."""
+    parts, cur = [], []
+    for line in text.splitlines():
+        if line.strip() == "---":
+            parts.append("\n".join(cur).strip())
+            cur = []
+        else:
+            cur.append(line)
+    parts.append("\n".join(cur).strip())
+    return [p for p in parts if p]
