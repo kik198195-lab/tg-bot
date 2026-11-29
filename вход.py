@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Один раз: входит в ваш Telegram для автоответчика и сохраняет ключ в секреты GitHub.
+"""Один раз: входит в ваш Telegram для автоответчика.
 
 Запуск (в терминале, из этой папки):
-    python -X utf8 вход.py
+    python -X utf8 login.py        (или  python -X utf8 вход.py)
 
 Спросит номер телефона, код из Telegram и облачный пароль (если включён).
-Ключ входа НЕ показывается на экране — сразу уходит в секреты репозитория.
+Ключ входа НЕ показывается на экране: он сохраняется в файл _session.txt (его нет на GitHub),
+Claude переносит его в скрытые секреты GitHub и удаляет файл.
 Новый вход появится в Telegram: Настройки → Устройства → «Автоответчик (GitHub)».
 Чтобы отключить бота навсегда — завершите там этот сеанс.
 """
 import asyncio
 import configparser
-import subprocess
 import sys
 from pathlib import Path
 
@@ -21,28 +21,22 @@ from telethon.sessions import StringSession
 REPO = "kik198195-lab/tg-bot"
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE.parent / "telegram-yadisk" / "settings.ini"
-
-
-def secret(name, value):
-    subprocess.run(["gh", "secret", "set", name, "-R", REPO], input=value.encode(), check=True)
+OUT = HERE / "_session.txt"
 
 
 async def main():
     cfg = configparser.ConfigParser()
     cfg.read(SETTINGS, encoding="utf-8")
-    api_id, api_hash = cfg.get("telegram", "api_id", fallback=""), cfg.get("telegram", "api_hash", fallback="")
-    if not (api_id.strip() and api_hash.strip()):
+    api_id, api_hash = cfg.get("telegram", "api_id", fallback="").strip(), cfg.get("telegram", "api_hash", fallback="").strip()
+    if not (api_id and api_hash):
         sys.exit(f"Нет api_id / api_hash в {SETTINGS}")
-    client = TelegramClient(StringSession(), int(api_id), api_hash.strip(),
+    client = TelegramClient(StringSession(), int(api_id), api_hash,
                             device_model="Автоответчик (GitHub)", app_version="1.0")
     await client.start()  # спросит телефон, код и пароль
     me = await client.get_me()
-    session = client.session.save()
+    OUT.write_text(client.session.save(), encoding="utf-8")
     await client.disconnect()
-    secret("TG_API_ID", api_id.strip())
-    secret("TG_API_HASH", api_hash.strip())
-    secret("TG_SESSION", session)
-    print(f"\nГотово ✅ Вход выполнен ({me.first_name}), ключ сохранён в секретах {REPO}.")
+    print(f"\n✅ Вход выполнен ({me.first_name}). Напишите Claude «готово» — он включит бота.")
 
 
 if __name__ == "__main__":

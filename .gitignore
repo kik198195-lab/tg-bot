@@ -2,3 +2,4 @@
 тексты_с_реквизитами.txt
 *.session
 __pycache__/
+_session.txt
