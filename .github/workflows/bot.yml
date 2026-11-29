@@ -1,8 +1,8 @@
 name: Telegram автоответчик
 
 # Один запуск держит подключение ~5,5 часа и отвечает за секунды.
-# Расписание каждые 30 минут ставит следующий запуск в очередь — он стартует сразу,
-# как только закончится текущий. Так бот работает без перерывов.
+# В конце смены бот сам запускает следующую (GitHub-расписание ненадёжно и может
+# не срабатывать часами). Расписание оставлено как запасной вариант.
 on:
   schedule:
     - cron: "*/30 * * * *"
@@ -16,7 +16,11 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    permissions:
+      contents: read
+      actions: write   # чтобы запустить следующую смену
     steps:
+      - run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -32,3 +36,14 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN }}
           RUN_MINUTES: ${{ vars.RUN_MINUTES }}
         run: python bot.py
+      - name: Запустить следующую смену
+        # не перезапускаем, если бот упал сразу (например, ключ входа перестал действовать) —
+        # иначе запуски шли бы по кругу
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ $(( $(date +%s) - START )) -lt 600 ] && [ "${{ job.status }}" != "success" ]; then
+            echo "бот проработал меньше 10 минут и упал — следующую смену не запускаю"; exit 0
+          fi
+          gh workflow run bot.yml -R "$GITHUB_REPOSITORY" --ref main
