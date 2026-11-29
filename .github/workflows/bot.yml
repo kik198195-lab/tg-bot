@@ -1,0 +1,34 @@
+name: Telegram автоответчик
+
+# Один запуск держит подключение ~5,5 часа и отвечает за секунды.
+# Расписание каждые 30 минут ставит следующий запуск в очередь — он стартует сразу,
+# как только закончится текущий. Так бот работает без перерывов.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: tg-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q telethon==1.45.0
+      - name: Отвечать на новые сообщения
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          TG_GREETING: ${{ secrets.TG_GREETING }}
+          TG_ORDER_THANKS: ${{ secrets.TG_ORDER_THANKS }}
+          DRY_RUN: ${{ vars.DRY_RUN }}
+          RUN_MINUTES: ${{ vars.RUN_MINUTES }}
+        run: python bot.py
