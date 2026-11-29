@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""Автоответчик для личного Telegram @dlya.urokov23 (как приветствие в WhatsApp Business).
+
+Подключается к Telegram и ждёт сообщений — отвечает за несколько секунд.
+Работает в GitHub Actions: один запуск держится ~5,5 часа, следующий стартует сразу за ним.
+
+Кому отвечает: только в личных чатах, только людям НЕ из ваших контактов,
+и только если вы сами не писали этому человеку последние PAUSE_DAYS дней.
+Ботам, служебным аккаунтам Telegram и группам не отвечает.
+
+Переменные окружения (секреты GitHub):
+  TG_API_ID, TG_API_HASH — с my.telegram.org
+  TG_SESSION             — ключ входа (создаёт вход.py на вашем компьютере)
+  DRY_RUN=1              — пробный режим: ничего не отправляет, только пишет в журнал
+  RUN_MINUTES            — сколько минут держать подключение (по умолчанию 340)
+"""
+import asyncio
+import os
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+from telethon import TelegramClient, events
+from telethon.sessions import StringSession
+from telethon.tl.types import User
+
+import texts
+
+SERVICE_IDS = {777000, 42777}  # уведомления Telegram
+
+
+def pick_reply(text):
+    """Какой текст отправить в ответ на первое сообщение."""
+    return texts.ORDER_THANKS if texts.ORDER_MARK in (text or "").lower() else texts.GREETING
+
+
+def is_person(user):
+    """Отвечаем только живым людям не из контактов."""
+    return (isinstance(user, User) and not user.bot and not user.is_self and not user.contact
+            and not getattr(user, "support", False) and user.id not in SERVICE_IDS
+            and not getattr(user, "deleted", False))
+
+
+def need_greeting(history, now, pause_days=None):
+    """history — сообщения чата ДО нового (от новых к старым), у каждого .out и .date.
+    Здороваемся, если за последние pause_days дней вы ни разу не писали этому человеку."""
+    since = now - timedelta(days=texts.PAUSE_DAYS if pause_days is None else pause_days)
+    for m in history:
+        if m.date < since:
+            break
+        if m.out:
+            return False
+    return True
+
+
+class Bot:
+    def __init__(self, client, dry):
+        self.c, self.dry = client, dry
+        self.busy = set()      # чаты, где ответ уже отправляется
+        self.done = {}         # chat_id → время ответа в этом запуске
+        self.sent = 0
+
+    async def handle(self, msg):
+        chat = msg.chat_id
+        if chat in self.busy or chat in self.done:
+            return
+        self.busy.add(chat)
+        try:
+            user = await msg.get_sender()
+            if not is_person(user):
+                return
+            history = [m async for m in self.c.iter_messages(chat, limit=40, max_id=msg.id)]
+            if not need_greeting(history, msg.date):
+                self.done[chat] = time.time()
+                return
+            reply = pick_reply(msg.raw_text)
+            kind = "спасибо за заказ" if reply is texts.ORDER_THANKS else "приветствие"
+            # имена и тексты в журнал не пишем: журнал репозитория могут видеть другие
+            if self.dry:
+                print(f"[ПРОБНО] ответила бы: {kind}", flush=True)
+            else:
+                await self.c.send_message(chat, reply, link_preview=False)
+                self.sent += 1
+                print(f"отправлено: {kind} (всего за запуск: {self.sent})", flush=True)
+            self.done[chat] = time.time()
+        except Exception as e:  # одна ошибка не должна останавливать бота
+            print("ошибка при ответе:", type(e).__name__, e, flush=True)
+        finally:
+            self.busy.discard(chat)
+
+    async def catch_up(self, minutes=90):
+        """Сообщения, пришедшие, пока бот перезапускался."""
+        since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+        async for d in self.c.iter_dialogs(limit=60):
+            m = d.message
+            if d.is_user and m and not m.out and d.unread_count and m.date >= since:
+                await self.handle(m)
+
+
+async def main():
+    api_id, api_hash, session = (os.environ.get(k, "").strip() for k in ("TG_API_ID", "TG_API_HASH", "TG_SESSION"))
+    if not (api_id and api_hash and session):
+        sys.exit("Нет секретов TG_API_ID / TG_API_HASH / TG_SESSION — запустите вход.py")
+    dry = os.environ.get("DRY_RUN", "0").strip() == "1"
+    minutes = float(os.environ.get("RUN_MINUTES", "340") or 340)
+
+    client = TelegramClient(StringSession(session), int(api_id), api_hash,
+                            device_model="Автоответчик (GitHub)", app_version="1.0")
+    await client.connect()
+    if not await client.is_user_authorized():
+        sys.exit("Ключ входа больше не действует — запустите вход.py ещё раз")
+    bot = Bot(client, dry)
+
+    @client.on(events.NewMessage(incoming=True, func=lambda e: e.is_private))
+    async def on_message(event):
+        await bot.handle(event.message)
+
+    print(("ПРОБНЫЙ режим — " if dry else "") + f"автоответчик подключён на {minutes:.0f} мин", flush=True)
+    await bot.catch_up()
+    try:
+        await asyncio.wait_for(client.disconnected, timeout=minutes * 60)
+    except asyncio.TimeoutError:
+        pass
+    await client.disconnect()
+    print(f"смена окончена, отправлено ответов: {bot.sent}", flush=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
