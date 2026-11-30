@@ -30,8 +30,8 @@ SERVICE_IDS = {777000, 42777}  # уведомления Telegram
 
 
 def pick_reply(text):
-    """Какой текст отправить в ответ на первое сообщение."""
-    return texts.ORDER_THANKS if texts.ORDER_MARK in (text or "").lower() else texts.GREETING
+    """(вид, текст) ответа на первое сообщение — по смыслу: канал, курс, игра, заказ или приветствие."""
+    return texts.pick_reply(text)
 
 
 def is_person(user):
@@ -73,8 +73,7 @@ class Bot:
             if not need_greeting(history, msg.date):
                 self.done[chat] = time.time()
                 return
-            reply = pick_reply(msg.raw_text)
-            kind = "спасибо за заказ" if reply is texts.ORDER_THANKS else "приветствие"
+            kind, reply = pick_reply(msg.raw_text)
             # имена и тексты в журнал не пишем: журнал репозитория могут видеть другие
             if self.dry:
                 print(f"[ПРОБНО] ответила бы: {kind}", flush=True)

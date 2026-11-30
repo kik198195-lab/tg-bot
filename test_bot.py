@@ -20,10 +20,38 @@ assert not need_greeting([M(out=False, date=d(1)), M(out=True, date=d(3))], now)
 # Вы писали 20 дней назад — снова здороваемся
 assert need_greeting([M(out=False, date=d(1)), M(out=True, date=d(20))], now)
 
-# Заказ из каталога → «спасибо за заказ»
-assert pick_reply("Здравствуйте! Хочу заказать из каталога:\n1. Попкорн") is texts.ORDER_THANKS
-assert pick_reply("Здравствуйте, сколько стоит игра?") is texts.GREETING
-assert pick_reply(None) is texts.GREETING
+# Ответ по смыслу (цены — как на сайте каталога)
+PR = {"Морфемная лаборатория": "2 490 ₸", "Словосочетание и члены предложения": "2 490 ₸",
+      "Фонетика: разбери слово": "2 490 ₸", "Попкорн": "1 590 ₸"}
+k = lambda t: texts.pick_reply(t, PR)[0]
+r = lambda t: texts.pick_reply(t, PR)[1]
+assert k("Здравствуйте! Хочу заказать из каталога:\n1. Попкорн") == "спасибо за заказ"
+assert k("Здравствуйте, нужен состав слова") == "игра"
+assert "Морфемная лаборатория" in r("состав слова сколько стоит?") and "2 490" in r("состав слова")
+assert texts.SECTIONS["КУРС"] not in r("Здравствуйте, нужен состав слова")
+assert k("Сколько стоит синтаксический разбор?") == "игра"
+assert k("Хочу тг канал") == "канал"
+assert texts.SECTIONS["КАНАЛ"] in r("Хочу тг канал") and texts.CATALOG not in r("Хочу тг канал")
+assert k("Хочу на курс") == "курс"
+assert k("Как сделать заказ?") == "приветствие"
+assert k("Здравствуйте") == "приветствие" and texts.SECTIONS["КУРС"] not in r("Здравствуйте")
+assert k("Морфемная лаборатория и канал") == "игра + канал"
+assert k(None) == "приветствие"
+for t in ["Здравствуйте", "Хочу тг канал", "состав слова", "Хочу на курс"]:
+    assert texts.SECTIONS["РЕКВИЗИТЫ"] in r(t)
+
+# цены разбираются по правилам каталога
+HTML = '''const GAME = {kzt:1590, rub:350, uzs:46000, kgs:340};
+const TRAINER = {kzt:2490, rub:550, uzs:73000, kgs:540};
+const TRAINERS = ["Морфемная лаборатория", "Фонетика: разбери слово"];
+const PRICE_2490 = [...TRAINERS, "Азбука-пазл"];
+const SVOYA = {kzt:2700, rub:590, uzs:78000, kgs:580};
+const priceOf = g => g.name==="Умная доска" ? SVOYA : PRICE_2490.includes(g.name) ? TRAINER : GAME;
+{e:"x", name:"Умная доска", subject:"a"} {e:"x", name:"Фонетика: разбери слово", subject:"a"}
+{e:"x", name:"Азбука-пазл", subject:"a"} {e:"x", name:"Попкорн", subject:"a"}'''
+c = texts.parse_catalog(HTML)
+assert "2 700 ₸" in c["Умная доска"] and "2 490 ₸" in c["Фонетика: разбери слово"]
+assert "2 490 ₸" in c["Азбука-пазл"] and "1 590 ₸" in c["Попкорн"]
 
 # Кому отвечаем
 person = User(id=1, first_name="A", bot=False, is_self=False, contact=False)
@@ -34,7 +62,7 @@ assert not is_person(User(id=777000, first_name="Telegram"))         # служ�
 assert not is_person(User(id=4, first_name="D", is_self=True))       # вы сами
 assert not is_person(None)
 
-assert texts.CATALOG in texts.GREETING
+assert texts.CATALOG in texts.SECTIONS["ПРИВЕТСТВИЕ"]
 
 # «---» делит на отдельные сообщения
 assert texts.split("а\n---\nб\n\n---\n\nв") == ["а", "б", "в"]

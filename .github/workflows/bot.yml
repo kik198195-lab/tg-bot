@@ -31,8 +31,7 @@ jobs:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_SESSION: ${{ secrets.TG_SESSION }}
-          TG_GREETING: ${{ secrets.TG_GREETING }}
-          TG_ORDER_THANKS: ${{ secrets.TG_ORDER_THANKS }}
+          TG_TEXTS: ${{ secrets.TG_TEXTS }}
           DRY_RUN: ${{ vars.DRY_RUN }}
           RUN_MINUTES: ${{ vars.RUN_MINUTES }}
         run: python bot.py
