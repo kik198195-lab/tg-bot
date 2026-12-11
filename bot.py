@@ -53,6 +53,18 @@ def need_greeting(history, now, pause_days=None):
     return True
 
 
+def need_reading(text, history, now, pause_days=None):
+    """Человек уже получил приветствие бота и спрашивает про технику чтения — отвечаем и на это.
+    Молчим, если разницу уже объясняли или последней писала сама Ильмира."""
+    if not texts.is_reading(text):
+        return False
+    since = now - timedelta(days=texts.PAUSE_DAYS if pause_days is None else pause_days)
+    out = [m for m in history if m.out and m.date >= since]
+    if not out or any(texts.READING_MARK in (m.raw_text or "") for m in out):
+        return False
+    return texts.is_bot_text(out[0].raw_text)
+
+
 class Bot:
     def __init__(self, client, dry):
         self.c, self.dry = client, dry
@@ -62,7 +74,7 @@ class Bot:
 
     async def handle(self, msg):
         chat = msg.chat_id
-        if chat in self.busy or chat in self.done:
+        if chat in self.busy or (chat in self.done and not texts.is_reading(msg.raw_text)):
             return
         self.busy.add(chat)
         try:
@@ -70,7 +82,7 @@ class Bot:
             if not is_person(user):
                 return
             history = [m async for m in self.c.iter_messages(chat, limit=40, max_id=msg.id)]
-            if not need_greeting(history, msg.date):
+            if not need_greeting(history, msg.date) and not need_reading(msg.raw_text, history, msg.date):
                 self.done[chat] = time.time()
                 return
             kind, reply = pick_reply(msg.raw_text)

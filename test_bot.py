@@ -6,7 +6,7 @@ from types import SimpleNamespace as M
 from telethon.tl.types import User
 
 import texts
-from bot import is_person, need_greeting, pick_reply
+from bot import is_person, need_greeting, need_reading, pick_reply
 
 now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 d = lambda days: now - timedelta(days=days)
@@ -67,4 +67,18 @@ assert texts.CATALOG in texts.SECTIONS["ПРИВЕТСТВИЕ"]
 # «---» делит на отдельные сообщения
 assert texts.split("а\n---\nб\n\n---\n\nв") == ["а", "б", "в"]
 assert texts.split("одно сообщение") == ["одно сообщение"]
+# Техника чтения: сайт и файл — разные товары
+for q in ["Техника чтения", "Сколько стоит техника чтения?", "тренажёр скорочтения", "Читай и догоняй"]:
+    assert k(q) == "техника чтения" and texts.READING_MARK in r(q) and "1 000 ₸" in r(q) and "2 490 ₸" in r(q), q
+assert k("Техника чтения не открывается") != "техника чтения"
+assert k("Хочу заказать из каталога:\n1. Техника чтения") == "спасибо за заказ"
+hello = M(out=True, date=d(0), raw_text=texts.split(texts.SECTIONS["РЕКВИЗИТЫ"])[0].replace("*", ""))
+hers = M(out=True, date=d(0), raw_text="Да, конечно, сейчас пришлю")
+told = M(out=True, date=d(0), raw_text=texts.READING.replace("*", ""))
+assert need_reading("техника чтения?", [hello], now)           # бот поздоровался — отвечаем на вопрос
+assert not need_reading("техника чтения?", [hers], now)        # переписку ведёт Ильмира — молчим
+assert not need_reading("техника чтения?", [hello, told], now) # уже объясняли
+assert not need_reading("спасибо", [hello], now)
+assert max(len(p) for p in texts.split(texts.READING)) < 4000
+
 print("Все проверки пройдены ✅")
