@@ -52,6 +52,16 @@ const priceOf = g => g.name==="Умная доска" ? SVOYA : PRICE_2490.inclu
 c = texts.parse_catalog(HTML)
 assert "2 700 ₸" in c["Умная доска"] and "2 490 ₸" in c["Фонетика: разбери слово"]
 assert "2 490 ₸" in c["Азбука-пазл"] and "1 590 ₸" in c["Попкорн"]
+# подписка с несколькими сроками (так стало в каталоге 16.12.2026 — раньше бот из-за этого молчал о ценах)
+HTML2 = HTML.replace('const priceOf = g => g.name==="Умная доска"',
+    'const TCH = "Техника чтения";\nconst TCH_P1 = {kzt:1000, rub:220, uzs:29000, kgs:220};\n'
+    'const TCH_P12 = {kzt:5000, rub:1100, uzs:148000, kgs:1100};\n'
+    'const TCH_TARIFFS = [["1 месяц", TCH_P1], ["1 год", TCH_P12]];\n'
+    'const priceOf = g => g.name===TCH ? TCH_TARIFFS[tch][1] : g.name==="Умная доска"') + \
+    '\n{e:"x", name:"Техника чтения", subject:"a"}'
+c = texts.parse_catalog(HTML2)
+assert "2 700 ₸" in c["Умная доска"] and "1 590 ₸" in c["Попкорн"]
+assert "1 месяц — 🇰🇿 1 000 ₸" in c["Техника чтения"] and "1 год — 🇰🇿 5 000 ₸" in c["Техника чтения"]
 
 # Кому отвечаем
 person = User(id=1, first_name="A", bot=False, is_self=False, contact=False)

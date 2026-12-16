@@ -109,6 +109,7 @@ SYNONYMS = [
     (r"числярик", ["Числярики — сложение и вычитание до 100"]),
     (r"состав\w* числа", ["Состав числа — Вишнёвый сад", "Состав числа: до 10, до 20, с переходом"]),
     (r"падеж", ["Падежный квест", "Пингвины и снежки: падежи"]),
+    (r"квиз|викторин", ["Новогодний квиз 2027"]),
 ]
 
 # ---------- цены из каталога ----------
@@ -137,18 +138,33 @@ def parse_catalog(html):
                   lambda m: f'g.name==="{strs[m.group(1)]}"' if m.group(1) in strs else m.group(0), expr)
     quoted = re.findall(r'"([^"]*)"', expr)
     expr = re.sub(r'"[^"]*"', "#", expr)  # в названиях бывает «:» — убираем их до разбора
+    # подписки с несколькими сроками: const TCH_TARIFFS = [["1 месяц", TCH_P1], ...]
+    tariffs = {k: re.findall(r'\["([^"]+)",\s*(\w+)\]', v)
+               for k, v in re.findall(r"const (\w+) = (\[\[.*?\]\]);", html)}
+
+    def price(value):
+        value = value.strip()
+        if value in consts:
+            return _money(consts[value])
+        t = re.fullmatch(r"(\w+)\[\w+\]\[1\]", value)  # TCH_TARIFFS[tch][1] — цена выбранного срока
+        if t and t.group(1) in tariffs:
+            return "\n".join(f"{term} — {_money(consts[c])}" for term, c in tariffs[t.group(1)] if c in consts)
+        return None  # непонятное правило — эту игру просто не называем
+
     rules, qi = [], 0
-    *branches, default = expr.split(":")
+    *branches, default = re.split(r":(?![^\[]*\])", expr)  # «:» внутри [..] не делит ветки
     for b in branches:
-        cond, const = b.rsplit("?", 1)
+        cond, value = b.rsplit("?", 1)
         n = cond.count("#")
         names = set(quoted[qi:qi + n]); qi += n
         for lst in re.findall(r"(\w+)\.includes\(g\.name\)", cond):
-            names |= set(lists[lst])
-        rules.append((names, consts[const.strip()]))
-    default = consts[default.strip()]
+            names |= set(lists.get(lst, []))
+        rules.append((names, price(value)))
+    default = price(default)
     games = re.findall(r'name:"([^"]+)",\s*subject:', html)
-    return {g: _money(next((p for names, p in rules if g in names), default)) for g in games}
+    out = {g: next((p for names, p in rules if g in names), default) for g in games}
+    # подписки на сайты: цена за 1 месяц, как подписано в каталоге
+    return {g: p + (" · за 1 месяц" if "(подписка)" in g else "") for g, p in out.items() if p}
 
 
 def catalog():
@@ -166,10 +182,12 @@ def catalog():
 def find_games(text, prices):
     t = (text or "").lower()
     found = []
+    short = lambda n: re.split(r" — | · |: | \(", n)[0].strip()  # «Ёлка пожеланий — видео…» → «Ёлка пожеланий»
     for pat, names in SYNONYMS:
         if re.search(pat, t):
-            found += [n for n in names if n in prices]
-    found += [n for n in prices if len(n) > 5 and n.lower() in t]
+            found += [p for n in names for p in prices if p == n or short(p) == n]
+    norm = lambda s: s.lower().replace("ё", "е")
+    found += [n for n in prices if len(short(n)) > 5 and norm(short(n)) in norm(t)]
     return list(dict.fromkeys(found))
 
 
