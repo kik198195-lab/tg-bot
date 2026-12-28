@@ -91,7 +91,7 @@ def is_bot_text(text):
 
 # ---------- что спрашивают ----------
 _CHANNEL = re.compile(r"канал|все игры|всех игр|подписк", re.I)
-_COURSE = re.compile(r"курс|научит|научиться|обуча\w* (созданию|делать|создавать)|"
+_COURSE = re.compile(r"\bкурс|научит|научиться|обуча\w* (созданию|делать|создавать)|"
                      r"(делать|создавать|создать|сделать) (такие |свои |подобные )?игр", re.I)
 
 # как люди называют игры → точное название в каталоге
@@ -111,7 +111,7 @@ SYNONYMS = [
     (r"падеж", ["Падежный квест", "Пингвины и снежки: падежи"]),
     (r"формул\w* сч[её]т", ["Формула счёта"]),
     (r"гонк", ["Формула счёта", "Гонки"]),
-    (r"квиз|викторин", ["Новогодний квиз 2027"]),
+    (r"\bквиз|викторин", ["Новогодний квиз 2027"]),
 ]
 
 # ---------- цены из каталога ----------
@@ -181,16 +181,47 @@ def catalog():
     return _catalog
 
 
-def find_games(text, prices):
+def find_games(text, prices, strict=False):
+    """strict — для отправки файлов: если игра названа полностью, похожие не добавляем."""
     t = (text or "").lower()
     found = []
     short = lambda n: re.split(r" — | · |: | \(", n)[0].strip()  # «Ёлка пожеланий — видео…» → «Ёлка пожеланий»
+    if strict:
+        flat = lambda s: re.sub(r"[«»\"!]", "", s.lower().replace("ё", "е"))
+        full = [n for n in prices if flat(n) in flat(t)]
+        full = [n for n in full if not any(n != x and flat(n) in flat(x) for x in full)]
+        if full:
+            return full
     for pat, names in SYNONYMS:
         if re.search(pat, t):
             found += [p for n in names for p in prices if p == n or short(p) == n]
-    norm = lambda s: s.lower().replace("ё", "е")
+    norm = lambda s: re.sub(r"[«»\"!]", "", s.lower().replace("ё", "е"))
     found += [n for n in prices if len(short(n)) > 5 and norm(short(n)) in norm(t)]
     return list(dict.fromkeys(found))
+
+
+def parse_order(text, prices):
+    """Заказ из каталога → (игры, остальное). Строка: «1. Тренажёр Название (Предмет, 1–4 кл.) — …»"""
+    games, other = [], []
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*\d+\.\s+(.+)", line)
+        if m:
+            body = m.group(1).strip()
+            fit = [n for n in prices if body.startswith(n) or body.startswith("Тренажёр " + n)]
+            games.append(max(fit, key=len)) if fit else other.append(body)
+        elif line.startswith("⭐"):
+            other.append("доступ к Telegram-каналу")
+        elif line.startswith("🎓"):
+            other.append("курс по созданию игр")
+        elif line.startswith(("Игра на заказ", "📣")):
+            other.append(line.strip())
+    return games, other
+
+
+def has_payment(text):
+    """В этом сообщении были реквизиты?"""
+    norm = lambda s: re.sub(r"[*`]", "", s or "").strip().split("\n")[0].strip()
+    return bool(norm(text)) and norm(text) == norm(SECTIONS["РЕКВИЗИТЫ"])
 
 
 def pick_reply(text, prices=None):

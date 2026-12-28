@@ -24,6 +24,7 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.tl.types import User
 
+import delivery
 import texts
 
 SERVICE_IDS = {777000, 42777}  # уведомления Telegram
@@ -71,10 +72,11 @@ class Bot:
         self.busy = set()      # чаты, где ответ уже отправляется
         self.done = {}         # chat_id → время ответа в этом запуске
         self.sent = 0
+        self.delivery = delivery.Delivery(client, dry)
 
     async def handle(self, msg):
         chat = msg.chat_id
-        if chat in self.busy or (chat in self.done and not texts.is_reading(msg.raw_text)):
+        if chat in self.busy or (chat in self.done and not texts.is_reading(msg.raw_text) and not delivery.is_receipt(msg)):
             return
         self.busy.add(chat)
         try:
@@ -82,6 +84,12 @@ class Bot:
             if not is_person(user):
                 return
             history = [m async for m in self.c.iter_messages(chat, limit=40, max_id=msg.id)]
+            if delivery.need_ack(msg, history):  # чек после наших реквизитов
+                if not self.dry:
+                    await self.c.send_message(chat, delivery.ack(msg, history, texts.catalog()))
+                print("чек: ответили, что проверяем", flush=True)
+                self.done[chat] = time.time()
+                return
             if not need_greeting(history, msg.date) and not need_reading(msg.raw_text, history, msg.date):
                 self.done[chat] = time.time()
                 return
@@ -105,6 +113,21 @@ class Bot:
         finally:
             self.busy.discard(chat)
 
+    async def command(self, msg):
+        """Ваше «+» клиенту — отправить купленные игры."""
+        if msg.chat_id in self.busy:
+            return
+        self.busy.add(msg.chat_id)
+        try:
+            user = await msg.get_chat()
+            if isinstance(user, User) and not user.bot and not user.is_self:
+                await self.delivery.command(msg)
+        except Exception as e:
+            print("ошибка при отправке игр:", type(e).__name__, e, flush=True)
+            await self.delivery.note("Не получилось отправить игры по «+». Проверьте чат с клиентом и отправьте сами.")
+        finally:
+            self.busy.discard(msg.chat_id)
+
     async def catch_up(self, minutes=90):
         """Сообщения, пришедшие, пока бот перезапускался."""
         since = datetime.now(timezone.utc) - timedelta(minutes=minutes)
@@ -112,6 +135,8 @@ class Bot:
             m = d.message
             if d.is_user and m and not m.out and d.unread_count and m.date >= since:
                 await self.handle(m)
+            elif d.is_user and m and m.out and (m.raw_text or "").startswith("+") and m.date >= since:
+                await self.command(m)
 
 
 async def main():
@@ -131,6 +156,10 @@ async def main():
     @client.on(events.NewMessage(incoming=True, func=lambda e: e.is_private))
     async def on_message(event):
         await bot.handle(event.message)
+
+    @client.on(events.NewMessage(outgoing=True, func=lambda e: e.is_private and (e.raw_text or "").startswith("+")))
+    async def on_command(event):
+        await bot.command(event.message)
 
     print(("ПРОБНЫЙ режим — " if dry else "") + f"автоответчик подключён на {minutes:.0f} мин", flush=True)
     await bot.catch_up()
