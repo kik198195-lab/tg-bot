@@ -158,6 +158,18 @@ async def run():
     await b.command(cmd("+ доступ")); assert [x[0] for x in c.log] == ["me"]
     deleted[1:] = []
 
+    # большой заказ: сообщение делится на части, каждая влезает в Telegram, ни одна игра не теряется
+    import importlib
+    links, all_games = importlib.import_module("обновить_ссылки").build(PR), [g for g in PR if g in delivery.FILES]
+    old = dict(delivery.LINKS); delivery.LINKS.update(links); delivery.LINKS[TECH] = "https://site.test/"
+    c = Fake([]); await delivery.Delivery(c).send(5, "Айгуль", all_games + [TECH], [], [])
+    parts = [x[1] for x in c.log if x[0] == 5 and str(x[1]).startswith(delivery.DELIVERED)]
+    assert len(parts) > 1 and all(len(p.encode("utf-16-le")) // 2 < 4096 for p in parts), [len(p) for p in parts]
+    assert all(f"🎮 **{g}**" in "".join(parts) for g in all_games) and "🔑" in parts[-1]
+    one = delivery.LINKS["Звуковички"]
+    assert one.index("▶️") < one.index("📁") and one in "".join(parts)
+    delivery.LINKS.clear(); delivery.LINKS.update(old); deleted[1:] = []
+
     c = Fake([msg("Придёшь завтра?")]); b = Bot(c, False)
     await b.command(cmd("+"))
     assert not c.log and len(deleted) == 1  # обычный «+» остался на месте

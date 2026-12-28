@@ -19,7 +19,7 @@ import texts
 
 _cfg = json.loads((Path(__file__).resolve().parent / "games.json").read_text(encoding="utf-8"))
 CHANNEL, FILES, SITES = _cfg["канал"], _cfg["игры"], tuple(_cfg["сайты"])
-LINKS = json.loads(os.environ.get("TG_LINKS") or "{}")
+LINKS = json.loads(os.environ.get("TG_LINKS") or "{}")  # игра → готовые строки со ссылками, сайт → адрес
 
 DELIVERED = "✅ Оплату получила"
 ACK = "Спасибо! 💛 Чек получила. Проверю оплату и сразу пришлю файлы."
@@ -210,7 +210,11 @@ class Delivery:
         if ready or sites:
             text = f"{DELIVERED}, спасибо! 💛"
             for g in ready:
-                text += f"\n\n🎮 **{g}**" + (f"\n{LINKS[g]}" if LINKS.get(g) else "")
+                block = f"\n\n🎮 **{g}**" + (f"\n{LINKS[g]}" if LINKS.get(g) else "")
+                if len(text + block) > 3300:  # больше 4096 знаков Telegram не принимает
+                    await self.c.send_message(chat, text, parse_mode="md", link_preview=False)
+                    text = f"{DELIVERED} — продолжение заказа 👇"  # начало то же: по нему бот узнаёт отправленное
+                text += block
             if any(own.get(g) or FILES.get(g) for g in ready):
                 text += "\n\nФайлы — ниже 👇 Сохраните их: игра открывается в браузере."
             if sites:
