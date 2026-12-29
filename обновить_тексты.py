@@ -11,7 +11,7 @@ from texts import parse_sections  # noqa: E402
 
 REPO = "kik198195-lab/tg-bot"
 SRC = Path(__file__).resolve().parent / "тексты_с_реквизитами.txt"
-NEED = ["ПРИВЕТСТВИЕ", "КАНАЛ", "КУРС", "РЕКВИЗИТЫ", "ПОСЛЕ ОПЛАТЫ", "СПАСИБО ЗА ЗАКАЗ"]
+NEED = ["КАНАЛ", "КУРС", "РЕКВИЗИТЫ", "ПОСЛЕ ОПЛАТЫ", "СПАСИБО ЗА ЗАКАЗ"]
 
 if __name__ == "__main__":
     text = SRC.read_text(encoding="utf-8")

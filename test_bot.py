@@ -6,7 +6,7 @@ from types import SimpleNamespace as M
 from telethon.tl.types import User
 
 import texts
-from bot import is_person, need_greeting, need_reading, pick_reply
+from bot import is_person, need_answer, need_greeting, need_reading, pick_reply
 
 now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 d = lambda days: now - timedelta(days=days)
@@ -33,11 +33,15 @@ assert k("Сколько стоит синтаксический разбор?")
 assert k("Хочу тг канал") == "канал"
 assert texts.SECTIONS["КАНАЛ"] in r("Хочу тг канал") and texts.CATALOG not in r("Хочу тг канал")
 assert k("Хочу на курс") == "курс"
-assert k("Как сделать заказ?") == "приветствие"
-assert k("Здравствуйте") == "приветствие" and texts.SECTIONS["КУРС"] not in r("Здравствуйте")
+assert texts.pick_reply("Ёлка пожеланий (подписка)", {"Ёлка пожеланий (подписка)": "1 ₸"})[0] == "игра" and k("подписка на канал") == "канал"
+assert k("Как сделать заказ?") == "как купить" and texts.CATALOG in r("Как сделать заказ?")
+assert r("Здравствуйте") == "Здравствуйте! 🌸 Какая игра вас интересует?"  # ни канала, ни реквизитов
+assert "аталог" not in r("состав слова") and texts.SECTIONS["КАНАЛ"] not in r("состав слова")
+assert k("Попкорн не открывается") == k("Хочу заказать рекламу") == "ответите вы"
+assert r("Спасибо большое! 🌸") is None and r("ок 👍") is None and k("Окна есть?") == "приветствие"
 assert k("Морфемная лаборатория и канал") == "игра + канал"
 assert k(None) == "приветствие"
-for t in ["Здравствуйте", "Хочу тг канал", "состав слова", "Хочу на курс"]:
+for t in ["скиньте реквизиты", "Хочу тг канал", "состав слова", "Хочу на курс"]:
     assert texts.SECTIONS["РЕКВИЗИТЫ"] in r(t)
 
 # цены разбираются по правилам каталога
@@ -72,8 +76,6 @@ assert not is_person(User(id=777000, first_name="Telegram"))         # служ�
 assert not is_person(User(id=4, first_name="D", is_self=True))       # вы сами
 assert not is_person(None)
 
-assert texts.CATALOG in texts.SECTIONS["ПРИВЕТСТВИЕ"]
-
 # «---» делит на отдельные сообщения
 assert texts.split("а\n---\nб\n\n---\n\nв") == ["а", "б", "в"]
 assert texts.split("одно сообщение") == ["одно сообщение"]
@@ -90,5 +92,17 @@ assert not need_reading("техника чтения?", [hers], now)        # п
 assert not need_reading("техника чтения?", [hello, told], now) # уже объясняли
 assert not need_reading("спасибо", [hello], now)
 assert max(len(p) for p in texts.split(texts.READING)) < 4000
+
+# бот спросил «Какая игра вас интересует?» — на ответ человека тоже отвечаем
+texts._catalog = PR
+ask, buy = (M(out=True, date=d(0), raw_text=x) for x in (texts.ASK_GAME, texts.HOW_TO_BUY))
+assert texts.is_bot_text(ask.raw_text) and texts.is_bot_text(buy.raw_text)
+for t in ["Попкорн", "канал", "скиньте реквизиты", "техника чтения", "Хочу заказать из каталога:\n1. Попкорн", "как купить?"]:
+    assert need_answer(t, [ask], now), t
+for t in ["спасибо", "а вы где живёте?", "файл не открывается"]:
+    assert not need_answer(t, [ask], now), t
+assert need_answer("Попкорн", [buy], now) and not need_answer("сколько стоит?", [buy], now)
+assert not need_answer("Попкорн", [hers, ask], now) and not need_answer("Попкорн", [hello, ask], now)
+assert not texts.pick_reply("Попкорн", PR, first=False)[1].startswith("🌸")
 
 print("Все проверки пройдены ✅")

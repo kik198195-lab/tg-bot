@@ -77,7 +77,7 @@ assert acc("+") is None and acc("+ Попкорн") is None and acc("+ дост�
 assert acc("+ доступ", SITE_ORDER, PAY, CHECK) == [TECH] and acc("+ доступ ёлка пожеланий")[0].startswith("Ёлка пожеланий")
 
 # ошибки в словах: «реквизиты» — не «квиз», «конкурс» — не «курс»
-assert texts.pick_reply("скиньте реквизиты", PR)[0] == "приветствие"
+assert texts.pick_reply("скиньте реквизиты", PR)[0] == "реквизиты"
 assert texts.pick_reply("у нас конкурс", PR)[0] == "приветствие"
 assert texts.pick_reply("Хочу квиз", PR)[0] == "игра" and texts.pick_reply("хочу на курс", PR)[0] == "курс"
 
@@ -87,13 +87,13 @@ class Fake:
     def __init__(self, history):
         self.history, self.log, self.saved = history, [], []
 
-    async def iter_messages(self, chat, limit, max_id=None, search=None):
+    async def iter_messages(self, chat, limit, max_id=10 ** 9, search=None, min_id=0):
         if chat == "me":
             assert search == delivery.SHELF
             for m in self.saved:
                 yield m
             return
-        for m in [x for x in self.history if x.id < max_id][::-1][:limit]:
+        for m in [x for x in self.history if min_id < x.id < max_id][::-1][:limit]:
             yield m
 
     async def iter_dialogs(self, limit=None):
@@ -191,6 +191,42 @@ async def run():
     await b.handle(inc(media=photo)); assert len(c.log) == 1
     c = Fake([ORDER, PAY, after, msg("Да, это я, Ильмира", out=True)]); b = Bot(c, False)
     await b.handle(inc(media=photo)); assert not c.log
+
+    # «Здравствуйте» → ждём вопроса → «Какая игра вас интересует?» → цена и реквизиты → дальше отвечаете вы
+    def chat():
+        c = Fake([])
+        async def send(who, text, **k):
+            c.log.append((who, text)); c.history.append(msg(text.replace("**", "").replace("`", ""), out=True))
+        c.send_message = send
+        b = Bot(c, False); gate = asyncio.Event()
+        async def wait(sec):
+            if sec > 5: await gate.wait()
+        delivery.asyncio.sleep = wait
+        async def says(text):
+            m = inc(text=text); c.history.append(m); await b.handle(m); return [x[1] for x in c.log]
+        async def minute():
+            gate.set()
+            for t, _ in list(b.waiting.values()): await t
+            gate.clear(); return [x[1] for x in c.log]
+        return c, b, says, minute
+    c, b, says, minute = chat()
+    assert await says("Здравствуйте") == [] and await minute() == [texts.ASK_GAME] and not b.waiting
+    assert len(await says("ой, сейчас посмотрю")) == 1
+    out = (await says("Попкорн сколько стоит"))[1:]
+    assert out[0].startswith("🧩 **Попкорн**") and out[1] == texts.SECTIONS["РЕКВИЗИТЫ"] and len(out) == 3, out
+    assert len(await says("а Звуковички?")) == 4  # дальше — вы
+    c, b, says, minute = chat()  # дописал вопрос сам — приветствие не нужно
+    await says("Здравствуйте"); out = await says("Попкорн сколько стоит")
+    assert out[0].startswith("🌸 Здравствуйте!\n\n🧩 **Попкорн**") and len(out) == 3 and len(await minute()) == 3
+    c, b, says, minute = chat()  # вы ответили раньше бота
+    await says("Здравствуйте"); c.history.append(msg("Добрый день!", out=True)); assert await minute() == []
+    c, b, says, minute = chat()  # вопрос пришёл, пока бот был занят, — в конце ожидания он его видит
+    await says("Здравствуйте"); c.history.append(msg("Звуковички")); assert "Звуковички" in (await minute())[0]
+    assert texts.ASK_GAME not in [x[1] for x in c.log]
+    c, b, says, minute = chat()
+    assert await says("спасибо") == [] and not b.waiting
+    c, b, says, minute = chat()  # после «Здравствуйте» только смайлик — всё равно спрашиваем
+    await says("Здравствуйте"); await says("🌸"); assert await minute() == [texts.ASK_GAME]
 
 
 asyncio.run(run())

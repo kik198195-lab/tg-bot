@@ -30,9 +30,9 @@ import texts
 SERVICE_IDS = {777000, 42777}  # уведомления Telegram
 
 
-def pick_reply(text):
-    """(вид, текст) ответа на первое сообщение — по смыслу: канал, курс, игра, заказ или приветствие."""
-    return texts.pick_reply(text)
+def pick_reply(text, first=True):
+    """(вид, текст) ответа по смыслу: игра, канал, курс, заказ, реквизиты или вопрос «какая игра нужна»."""
+    return texts.pick_reply(text, first=first)
 
 
 def is_person(user):
@@ -66,16 +66,30 @@ def need_reading(text, history, now, pause_days=None):
     return texts.is_bot_text(out[0].raw_text)
 
 
+def need_answer(text, history, now):
+    """Бот спросил «Какая игра вас интересует?», и человек назвал игру, канал, реквизиты… — отвечаем.
+    На остальное отвечаете вы."""
+    last = next((m for m in history if m.out), None)
+    if not last or last.date < now - timedelta(days=texts.PAUSE_DAYS) or not texts.is_ask(last.raw_text):
+        return False
+    kind, reply = pick_reply(text, first=False)
+    return bool(reply) and kind not in ("приветствие", "ответите вы") and not (kind == "как купить" and texts.CATALOG in last.raw_text)
+
+
 class Bot:
     def __init__(self, client, dry):
         self.c, self.dry = client, dry
         self.busy = set()      # чаты, где ответ уже отправляется
+        self.waiting = {}      # chat_id → ждём, не допишет ли человек вопрос после «Здравствуйте»
         self.done = {}         # chat_id → время ответа в этом запуске
         self.sent = 0
         self.delivery = delivery.Delivery(client, dry)
 
     async def handle(self, msg):
         chat = msg.chat_id
+        task, hi = self.waiting.pop(chat, (None, msg))
+        if task:
+            task.cancel()  # человек дописал — решаем заново
         if chat in self.busy or (chat in self.done and not texts.is_reading(msg.raw_text) and not delivery.is_receipt(msg)):
             return
         self.busy.add(chat)
@@ -90,25 +104,52 @@ class Bot:
                 print("чек: ответили, что проверяем", flush=True)
                 self.done[chat] = time.time()
                 return
-            if not need_greeting(history, msg.date) and not need_reading(msg.raw_text, history, msg.date):
-                self.done[chat] = time.time()
+            first = need_greeting(history, msg.date)
+            if not (first or need_answer(msg.raw_text, history, msg.date) or need_reading(msg.raw_text, history, msg.date)):
+                if not texts.is_ask(next((m.raw_text for m in history if m.out), "")):  # на вопрос бота ещё могут ответить
+                    self.done[chat] = time.time()
                 return
-            kind, reply = pick_reply(msg.raw_text)
-            # имена и тексты в журнал не пишем: журнал репозитория могут видеть другие
-            if self.dry:
-                print(f"[ПРОБНО] ответила бы: {kind}", flush=True)
-            else:
-                parts = texts.split(reply)
-                for i, part in enumerate(parts):
-                    if i:
-                        await asyncio.sleep(1.2)  # по очереди, как живой человек
-                    # **жирный** и `номер` (нажатием копируется); превью ссылки — только у каталога
-                    await self.c.send_message(chat, part, parse_mode="md",
-                                              link_preview=(i == 0 and texts.CATALOG in part))
-                self.sent += 1
-                print(f"отправлено: {kind} (всего за запуск: {self.sent})", flush=True)
-            self.done[chat] = time.time()
+            kind, reply = pick_reply(msg.raw_text, first)
+            if kind == "приветствие" or (task and not reply):  # после «Здравствуйте» пришёл только смайлик — ждём дальше
+                self.waiting[chat] = (asyncio.create_task(self.hello(hi, msg.date)), hi)
+            elif reply:
+                await self.answer(chat, kind, reply)
         except Exception as e:  # одна ошибка не должна останавливать бота
+            print("ошибка при ответе:", type(e).__name__, e, flush=True)
+        finally:
+            self.busy.discard(chat)
+
+    async def answer(self, chat, kind, reply):
+        # имена и тексты в журнал не пишем: журнал репозитория могут видеть другие
+        if self.dry:
+            print(f"[ПРОБНО] ответила бы: {kind}", flush=True)
+        else:
+            for i, part in enumerate(texts.split(reply)):
+                if i:
+                    await asyncio.sleep(1.2)  # по очереди, как живой человек
+                # **жирный** и `номер` (нажатием копируется); превью ссылки — только у каталога
+                await self.c.send_message(chat, part, parse_mode="md",
+                                          link_preview=(i == 0 and texts.CATALOG in part))
+            self.sent += 1
+            print(f"отправлено: {kind} (всего за запуск: {self.sent})", flush=True)
+        if not texts.is_ask(reply):
+            self.done[chat] = time.time()
+
+    async def hello(self, msg, since):
+        """Человек только поздоровался: ждём, не допишет ли он вопрос. Не дописал — спрашиваем, какая игра нужна."""
+        chat = msg.chat_id
+        age = (datetime.now(timezone.utc) - since).total_seconds()  # минута — от последнего сообщения
+        await asyncio.sleep(max(0, texts.HELLO_WAIT - age))
+        self.waiting.pop(chat, None)
+        self.busy.add(chat)
+        try:
+            new = [m async for m in self.c.iter_messages(chat, limit=20, min_id=msg.id)]
+            if any(m.out for m in new):
+                return  # вы уже ответили сами
+            kind, reply = pick_reply("\n".join(m.raw_text or "" for m in [*new, msg][::-1]))
+            if reply:
+                await self.answer(chat, kind, reply)
+        except Exception as e:
             print("ошибка при ответе:", type(e).__name__, e, flush=True)
         finally:
             self.busy.discard(chat)
