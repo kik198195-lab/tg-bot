@@ -24,6 +24,7 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon.tl.types import User
 
+import channel_posts
 import delivery
 import texts
 
@@ -204,10 +205,12 @@ async def main():
 
     print(("ПРОБНЫЙ режим — " if dry else "") + f"автоответчик подключён на {minutes:.0f} мин", flush=True)
     await bot.catch_up()
+    posts = asyncio.create_task(channel_posts.run(bot.delivery))  # новые посты в канал, ответам не мешает
     try:
         await asyncio.wait_for(client.disconnected, timeout=minutes * 60)
     except asyncio.TimeoutError:
         pass
+    posts.cancel()
     await client.disconnect()
     print(f"смена окончена, отправлено ответов: {bot.sent}", flush=True)
 
