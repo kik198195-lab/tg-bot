@@ -16,6 +16,7 @@ import texts
 LINKS = {"Попкорн": "▶️ Открыть онлайн:\nhttps://user.github.io/sekret/popkorn/\n📁 Папка с игрой:\nhttps://disk.yandex.kz/d/x",
          "Другая": "▶️ Открыть онлайн:\nhttps://user.github.io/sekret/drugaya/", "Сайт": "https://site.test/"}
 POST, SRC = next(x for x in cp.load() if x[1].stem == "stroenie-cvetka")
+POST = {k: v for k, v in POST.items() if k != "ждать"}
 TITLE = "🌸 Новая игра: «Строение цветка — 3D-модель и опыление»"
 
 
@@ -46,7 +47,7 @@ class Fake:
         return m
 
 
-def go(c, dry=False, links=LINKS, missing=()):
+def go(c, dry=False, links=LINKS, missing=(), **more):
     """→ (что выложено, журнал)"""
     asked = []
 
@@ -57,7 +58,7 @@ def go(c, dry=False, links=LINKS, missing=()):
         return b"data"
     delivery.LINKS.clear(); delivery.LINKS.update(links)
     delivery.FILES.pop(POST["игра"], None)
-    cp.download, cp.load = download, lambda: [(POST, SRC)]
+    cp.download, cp.load = download, lambda: [(POST | more, SRC)]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         asyncio.run(cp.run(delivery.Delivery(c, dry)))
@@ -89,6 +90,9 @@ c = Fake(); assert go(c, missing=("html",))[0] == [] and len(c.notes) == 1
 c = Fake(); assert go(c, links={})[0] == [] and len(c.notes) == 1
 # пробный режим ничего не выкладывает
 c = Fake(); assert go(c, dry=True)[0] == [] and not c.notes
+
+# пост на паузе не выкладываем
+c = Fake(); assert go(c, **{"ждать": True})[0] == [] and not c.notes
 
 # сам пост: влезает в подпись, название и цена есть в каталоге, инстаграм кликабелен, ссылок на игру нет
 text, marks = markdown.parse(POST["текст"])
