@@ -3,6 +3,7 @@
 
 posts/<имя>.json: {"игра": название из каталога, "текст": пост, "папка": папка игры на сайте, "видео": {...}, "файл": {...}}
 "ждать": true — пока не выкладывать.
+Объявление: {"текст": пост, "до": "2027-01-01"} — только текст; после этой даты уже не выкладываем.
 Бот проверяет папку posts в начале каждой смены и выкладывает то, чего в канале ещё нет.
 Адрес сайта с играми берётся из скрытого секрета TG_LINKS: в открытый репозиторий ссылки на игры класть нельзя,
 поэтому и в журнал (он открытый) адреса не пишем.
@@ -13,6 +14,7 @@ import json
 import re
 import urllib.request
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from telethon.tl.types import DocumentAttributeVideo
@@ -79,19 +81,37 @@ async def publish(d, post, src):
     return m.id
 
 
+async def announce(d, post, src):
+    """Объявление без видео и файла."""
+    channel = await d._channel()
+    if any([plain(m.raw_text) == plain(post["текст"]) async for m in d.c.iter_messages(channel, limit=LOOK)]):
+        print("объявление уже в канале:", src.stem, flush=True)
+    elif d.dry:
+        print("[ПРОБНО] выложила бы в канал объявление", src.stem, flush=True)
+    else:
+        m = await d.c.send_message(channel, post["текст"], parse_mode="md", link_preview=False)
+        print("объявление в канале: сообщение", m.id, flush=True)
+
+
 async def run(d):
     """d — Delivery. Ошибка поста не должна мешать автоответчику."""
     for post, src in load():
         if post.get("ждать"):  # пост готовится, пока не выкладываем
             print("пост ждёт:", src.stem, flush=True)
             continue
+        if post.get("до") and date.today().isoformat() > post["до"]:
+            print("объявление устарело:", src.stem, flush=True)
+            continue
         try:
+            if "файл" not in post:
+                await announce(d, post, src)
+                continue
             number = await publish(d, post, src)
             if number:
                 delivery.FILES.setdefault(post["игра"], [number])  # чтобы «+» сразу отправлял новую игру
         except Exception as e:
             print("пост не выложен:", src.stem, type(e).__name__, flush=True)
             try:
-                await d.note(f"Не получилось выложить в канал пост «{post['игра']}». Проверьте канал.")
+                await d.note(f"Не получилось выложить в канал пост «{post.get('игра', src.stem)}». Проверьте канал.")
             except Exception as e2:
                 print("подсказка не отправлена:", type(e2).__name__, flush=True)

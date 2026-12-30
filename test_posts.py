@@ -33,8 +33,14 @@ class Fake:
             yield m
 
     async def send_message(self, chat, text, **k):
-        assert chat == "me"
-        self.notes.append(text)
+        if chat == "me":
+            self.notes.append(text)
+            return
+        assert chat.id == delivery.CHANNEL
+        m = NS(id=300 + len(self.old), raw_text=markdown.parse(text)[0], file=None, entities=[])
+        self.old.append(m)
+        self.log.append(("текст", k))
+        return m
 
     async def send_file(self, entity, file, **k):
         assert entity.id == delivery.CHANNEL
@@ -104,4 +110,16 @@ assert POST["игра"] in texts.catalog()
 jpg = SRC.with_suffix(".jpg").read_bytes()
 h, w = struct.unpack(">HH", re.search(rb"\xff[\xc0\xc2]..\x08(.{4})", jpg, re.S)[1])
 assert len(jpg) < 200_000 and max(w, h) <= 320, (w, h, len(jpg))
+
+# объявление: один раз, только текст, после срока не выходит
+def say(c, dry=False, до="2999-01-01", ждать=False):
+    cp.load = lambda: [({"текст": "🎄 **С Новым годом!**\n\nВыходной", "до": до, "ждать": ждать}, SRC.with_name("novyy-god.json"))]
+    with contextlib.redirect_stdout(io.StringIO()):
+        asyncio.run(cp.run(delivery.Delivery(c, dry)))
+    return [x[0] for x in c.log]
+
+
+c = Fake(); assert say(c) == ["текст"] == say(c) and not c.notes and c.log[0][1]["link_preview"] is False
+assert say(Fake([NS(id=5, raw_text="🎄 С Новым годом!\nсвой текст", file=NS(name=None))])) == []
+assert say(Fake(), dry=True) == say(Fake(), до="2020-01-01") == say(Fake(), ждать=True) == []
 print("посты в канал: ok")
