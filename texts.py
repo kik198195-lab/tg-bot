@@ -6,11 +6,16 @@
 затем  python -X utf8 обновить_тексты.py
 Цены игр берутся с сайта каталога (так же, как их считает сам каталог).
 """
+import json
 import os
 import re
 import urllib.request
+from pathlib import Path
 
 CATALOG = "https://kik198195-lab.github.io/katalog-igr/"
+
+# Игры, к которым прилагается ещё что-то (рабочий лист): games.json → «комплекты»
+SETS = json.loads((Path(__file__).resolve().parent / "games.json").read_text(encoding="utf-8")).get("комплекты", {})
 
 # Через сколько дней молчания здороваться с человеком снова
 PAUSE_DAYS = 14
@@ -104,6 +109,7 @@ _POLITE = re.compile(r"[\W_]*(?:(?:спасибо\w*|рахмет|rahmat|бла�
 
 # как люди называют игры → точное название в каталоге
 SYNONYMS = [
+    (r"(?<!\w)цвет(ок|ка|ку)(?!\w)|опылени", ["Строение цветка"]),
     (r"простокваш|матроскин", ["Зима в Простоквашино"]),
     (r"снегир|однородн", ["Снегири на ветке"]),
     (r"синтакс|(?<!однородны[ехй] )(?<!однородными )(?<!однородным )член\w* предложени|разбор\w* предложени|словосочетани", ["Словосочетание и члены предложения"]),
@@ -253,7 +259,7 @@ def pick_reply(text, prices=None, first=True):
     blocks, kinds = [], []
     if games:
         kinds.append("игра")
-        lines = "\n\n".join(f"🧩 **{g}**\n{prices[g]}" for g in games[:4])
+        lines = "\n\n".join(f"🧩 **{g}**\n{prices[g]}" + (f"\n{SETS[g]['о комплекте']}" if g in SETS else "") for g in games[:4])
         blocks.append(hi + lines + (f"\n\n📖 Остальные — в каталоге:\n{CATALOG}" if len(games) > 4 else ""))
     if _CHANNEL.search(t):
         kinds.append("канал")

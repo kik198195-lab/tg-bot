@@ -12,14 +12,13 @@ import asyncio
 import io
 import json
 import re
-import urllib.request
-from collections import Counter
 from datetime import date
 from pathlib import Path
 
 from telethon.tl.types import DocumentAttributeVideo
 
 import delivery
+from delivery import download, file_name
 
 HERE = Path(__file__).resolve().parent / "posts"
 LOOK = 300  # сколько последних сообщений канала просматриваем
@@ -30,25 +29,16 @@ def load():
 
 
 def site():
-    """Адрес сайта с играми — из готовых ссылок на другие игры."""
-    found = Counter(re.findall(r"https://[\w-]+\.github\.io/[\w-]+/(?=[\w-]+/)", "\n".join(map(str, delivery.LINKS.values()))))
+    """Адрес сайта с играми."""
+    found = delivery.sites()
     if not found:
         raise RuntimeError("в TG_LINKS нет адреса сайта с играми")
-    return found.most_common(1)[0][0]
-
-
-def download(url):
-    with urllib.request.urlopen(url, timeout=120) as r:
-        return r.read()
+    return found[0]
 
 
 def plain(text):
     """Первая строка поста без разметки — по ней узнаём, что пост уже в канале."""
     return re.sub(r"[*`_]", "", (text or "").strip().split("\n")[0]).strip().lower()
-
-
-def file_name(m):
-    return (getattr(getattr(m, "file", None), "name", None) or "").replace("_", " ").lower()
 
 
 async def fetch(post, item):

@@ -7,12 +7,16 @@
 
 Файлы берутся из вашего канала (games.json: игра → номера сообщений), ссылки — из скрытого секрета TG_LINKS.
 Чего нет в канале, бот ищет в «Избранном»: файл с подписью «#игра Название». Такой файл главнее канала.
+Комплекты (games.json → «комплекты»: игра, ссылка и рабочий лист вместе) бот скачивает с сайта с играми.
 Обычный «+» в разговоре без чека бот не трогает.
 """
 import asyncio
+import io
 import json
 import os
 import re
+import urllib.request
+from collections import Counter
 from pathlib import Path
 
 import texts
@@ -28,6 +32,34 @@ ASK_MAIL = "Напишите, пожалуйста, вашу почту (луч�
 SHELF = "#игра"
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _TERM = re.compile(r"\d+\s*(?:месяц\w*|мес\b|год\w*)|на год", re.I)
+
+
+
+def sites():
+    """Адреса сайтов с играми — из готовых ссылок на другие игры, самые частые первыми."""
+    found = Counter(re.findall(r"https://[\w-]+\.github\.io/[\w-]+/(?=[\w-]+/)", "\n".join(map(str, LINKS.values()))))
+    return [url for url, _ in found.most_common()]
+
+
+def download(url):
+    with urllib.request.urlopen(url, timeout=120) as r:
+        return r.read()
+
+
+def file_name(m):
+    return (getattr(getattr(m, "file", None), "name", None) or "").replace("_", " ").lower()
+
+
+async def set_base(game):
+    """Адрес папки комплекта. None — страница комплекта не открылась (адрес в журнал не пишем: он открытый)."""
+    kit = texts.SETS[game]
+    for url in sites():
+        try:
+            await asyncio.to_thread(download, f"{url}{kit['папка']}/{kit['страница']}")
+            return f"{url}{kit['папка']}/"
+        except Exception as e:
+            print("страница комплекта не открылась:", type(e).__name__, flush=True)
+    return None
 
 
 def is_site(game):
@@ -204,19 +236,24 @@ class Delivery:
         sites = [g for g in games if is_site(g)]
         games = [g for g in games if g not in sites]
         own = await self.shelf(texts.catalog()) if games else {}
-        ready = [g for g in games if own.get(g) or FILES.get(g) or LINKS.get(g)]
+        kits = {g: base for g in games if g in texts.SETS and (base := await set_base(g))}
+        links = LINKS | {g: f"▶️ Открыть онлайн:\n{base}\n📄 Игра и рабочий лист на одной странице:\n{base}{texts.SETS[g]['страница']}"
+                         for g, base in kits.items()}
+        ready = [g for g in games if own.get(g) or FILES.get(g) or links.get(g)]
         manual = [g for g in games if g not in ready] + other
         failed, mail = [], find_mail(history)
         if ready or sites:
             text = f"{DELIVERED}, спасибо! 💛"
             for g in ready:
-                block = f"\n\n🎮 **{g}**" + (f"\n{LINKS[g]}" if LINKS.get(g) else "")
+                block = f"\n\n🎮 **{g}**" + (f"\n{links[g]}" if links.get(g) else "")
                 if len(text + block) > 3300:  # больше 4096 знаков Telegram не принимает
                     await self.c.send_message(chat, text, parse_mode="md", link_preview=False)
                     text = f"{DELIVERED} — продолжение заказа 👇"  # начало то же: по нему бот узнаёт отправленное
                 text += block
-            if any(own.get(g) or FILES.get(g) for g in ready):
+            if any(own.get(g) or FILES.get(g) or g in kits for g in ready):
                 text += "\n\nФайлы — ниже 👇 Сохраните их: игра открывается в браузере."
+            if kits:
+                text += " Рабочий лист распечатайте: в нём задания для учеников и ответы для учителя."
             if sites:
                 names = ", ".join(f"«{g.split(' — ')[0]}»" for g in sites)
                 text += f"\n\n🔑 {names}: " + (f"открою доступ на почту {mail} и сразу напишу." if mail else ASK_MAIL[0].lower() + ASK_MAIL[1:])
@@ -226,10 +263,12 @@ class Delivery:
         for g in sites:
             await self.note(f"{who}: откройте доступ в «Мои доступы».\n• {g}\n• почта: {mail or 'клиент ещё не написал, я спросила'}\n"
                             f"• срок: {find_term(g, history) or 'не указан'}\nПотом напишите в чате с клиентом: + доступ")
+        sent = set()  # названия отправленных файлов: из комплекта второй раз не шлём
         for g in ready:
             for m in own.get(g, []):
                 try:
                     await self.c.send_file(chat, m.media)
+                    sent.add(file_name(m))
                 except Exception as e:
                     failed.append(f"{g}: файл из «Избранного» ({type(e).__name__})")
                 await asyncio.sleep(1)
@@ -240,8 +279,22 @@ class Delivery:
                     if not (m and m.media):
                         raise RuntimeError("в канале нет этого сообщения")
                     await self.c.send_file(chat, m.media)
+                    sent.add(file_name(m))
                 except Exception as e:
                     failed.append(f"сообщение {i} из канала ({type(e).__name__})")
+                await asyncio.sleep(1)
+        for g in ready:
+            for path, name in texts.SETS.get(g, {}).get("файлы", {}).items():
+                if name.lower() in sent:
+                    continue
+                try:
+                    if g not in kits:
+                        raise RuntimeError("страница комплекта не открылась")
+                    data = io.BytesIO(await asyncio.to_thread(download, kits[g] + path))
+                    data.name = name
+                    await self.c.send_file(chat, data, force_document=True)
+                except Exception as e:
+                    failed.append(f"{g}: «{name}» ({type(e).__name__})")
                 await asyncio.sleep(1)
         print(f"игр отправлено: {len(ready)}, вручную: {len(manual)}, ошибок: {len(failed)}", flush=True)
         if manual or failed:

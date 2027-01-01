@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Проверка отправки игр без Telegram: python -X utf8 test_delivery.py"""
 import asyncio
+import contextlib
+import io
 import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
@@ -107,7 +109,7 @@ class Fake:
     async def send_message(self, chat, text, **k):
         self.log.append((chat, text))
 
-    async def send_file(self, chat, media):
+    async def send_file(self, chat, media, force_document=False):
         self.log.append((chat, media))
 
 
@@ -160,7 +162,10 @@ async def run():
 
     # большой заказ: сообщение делится на части, каждая влезает в Telegram, ни одна игра не теряется
     import importlib
-    links, all_games = importlib.import_module("обновить_ссылки").build(PR), [g for g in PR if g in delivery.FILES]
+    upd, all_games = importlib.import_module("обновить_ссылки"), [g for g in PR if g in delivery.FILES]
+    # папка wa-bot есть только на компьютере Ильмиры; без неё проверяем на придуманных ссылках
+    links = upd.build(PR) if (upd.SRC / "links.json").exists() else {
+        g: f"▶️ Открыть онлайн:\nhttps://user.github.io/x/{i}/\n📁 Папка с игрой:\nhttps://disk.yandex.kz/d/{'x' * 14}" for i, g in enumerate(PR)}
     old = dict(delivery.LINKS); delivery.LINKS.update(links); delivery.LINKS[TECH] = "https://site.test/"
     c = Fake([]); await delivery.Delivery(c).send(5, "Айгуль", all_games + [TECH], [], [])
     parts = [x[1] for x in c.log if x[0] == 5 and str(x[1]).startswith(delivery.DELIVERED)]
@@ -169,6 +174,51 @@ async def run():
     one = delivery.LINKS["Звуковички"]
     assert one.index("▶️") < one.index("📁") and one in "".join(parts)
     delivery.LINKS.clear(); delivery.LINKS.update(old); deleted[1:] = []
+
+    # комплект: игра, ссылка и рабочий лист вместе
+    KIT = "Строение цветка — 3D-модель и опыление"
+    GAME, LIST = "Строение цветка.html", "Рабочий лист Строение цветка.pdf"
+    old, load = dict(delivery.LINKS), delivery.download
+    asked, broken = [], []
+    def download(url):
+        asked.append(url)
+        if any(x in url for x in broken):
+            raise OSError(url)
+        return b"data"
+    delivery.download = download
+    delivery.LINKS.clear()
+    delivery.LINKS.update({"Попкорн": "▶️\nhttps://user.github.io/a/popkorn/", "Б": "https://user.github.io/a/b/", "В": "https://user.github.io/b/v/"})
+    names = lambda c: [getattr(x[1], "name", x[1]) for x in c.log if x[0] == 5][1:]
+    buy = [msg("Строение цветка сколько стоит"), PAY, CHECK]
+    c = Fake(buy); b = Bot(c, False); out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        await b.command(cmd("+"))
+    text = c.log[0][1]
+    assert text.startswith(delivery.DELIVERED) and "https://user.github.io/a/stroenie-cvetka/\n" in text
+    assert "https://user.github.io/a/stroenie-cvetka/komplekt.html" in text and "Рабочий лист" in text, text
+    assert names(c) == [GAME, LIST] and not any(x[0] == "me" for x in c.log), c.log
+    assert "github.io" not in out.getvalue(), "адрес попал в открытый журнал"
+    # игра лежит на втором сайте; файл игры из «Избранного» главнее, лист добавляем сами
+    broken[:] = ["/a/stroenie"]
+    c = Fake(buy); b = Bot(c, False)
+    c.saved = [msg("#игра Строение цветка", media="МОЯ-ИГРА")]; c.saved[0].file = NS(name="Строение_цветка.html")
+    await b.command(cmd("+")); assert names(c) == ["МОЯ-ИГРА", LIST] and "user.github.io/b/stroenie-cvetka/" in c.log[0][1]
+    # лист не скачался — игра ушла, вам подсказка; сайт не открылся совсем — клиенту ничего не обещаем, подсказка вам
+    broken[:] = [".pdf"]
+    c = Fake(buy); b = Bot(c, False)
+    await b.command(cmd("+")); assert names(c) == [GAME] and c.log[-1][0] == "me" and LIST in c.log[-1][1] and "github" not in c.log[-1][1]
+    broken[:] = ["stroenie"]
+    c = Fake(buy); b = Bot(c, False)
+    await b.command(cmd("+ цветок")); assert [x[0] for x in c.log] == ["me"] and KIT in c.log[0][1]
+    # обычная игра — без рабочего листа
+    c = Fake([ORDER, PAY, CHECK]); b = Bot(c, False)
+    await b.command(cmd("+ Попкорн")); assert "абочий лист" not in c.log[0][1] and names(c) == ["файл88"]
+    # на вопрос о цене бот говорит и про лист
+    for q in ("ЦВЕТОК", "сколько стоит строение цветка?", "есть про опыление?"):
+        r = texts.pick_reply(q, PR)
+        assert r[0] == "игра" and KIT in r[1] and "рабочий лист" in r[1] and "2 500 ₸" in r[1], (q, r)
+    assert "рабочий лист" not in texts.pick_reply("Попкорн", PR)[1] and KIT not in texts.pick_reply("короны 5 цветов", PR)[1]
+    delivery.download = load; delivery.LINKS.clear(); delivery.LINKS.update(old); deleted[1:] = []
 
     c = Fake([msg("Придёшь завтра?")]); b = Bot(c, False)
     await b.command(cmd("+"))
