@@ -50,6 +50,11 @@ def file_name(m):
     return (getattr(getattr(m, "file", None), "name", None) or "").replace("_", " ").lower()
 
 
+def has_sheet(game):
+    """К игре прилагается рабочий лист (PDF)."""
+    return any(name.endswith(".pdf") for name in texts.SETS[game]["файлы"].values())
+
+
 async def set_base(game):
     """Адрес папки комплекта. None — страница комплекта не открылась (адрес в журнал не пишем: он открытый)."""
     kit = texts.SETS[game]
@@ -237,7 +242,7 @@ class Delivery:
         games = [g for g in games if g not in sites]
         own = await self.shelf(texts.catalog()) if games else {}
         kits = {g: base for g in games if g in texts.SETS and (base := await set_base(g))}
-        links = LINKS | {g: f"▶️ Открыть онлайн:\n{base}\n📄 Игра и рабочий лист на одной странице:\n{base}{texts.SETS[g]['страница']}"
+        links = LINKS | {g: f"▶️ Открыть онлайн:\n{base}\n{'📄 Игра и рабочий лист на одной странице' if has_sheet(g) else '📥 Страница, где её скачать'}:\n{base}{texts.SETS[g]['страница']}"
                          for g, base in kits.items()}
         ready = [g for g in games if own.get(g) or FILES.get(g) or links.get(g)]
         manual = [g for g in games if g not in ready] + other
@@ -252,7 +257,7 @@ class Delivery:
                 text += block
             if any(own.get(g) or FILES.get(g) or g in kits for g in ready):
                 text += "\n\nФайлы — ниже 👇 Сохраните их: игра открывается в браузере."
-            if kits:
+            if any(map(has_sheet, kits)):
                 text += " Рабочий лист распечатайте: в нём задания для учеников и ответы для учителя."
             if sites:
                 names = ", ".join(f"«{g.split(' — ')[0]}»" for g in sites)

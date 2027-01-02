@@ -213,6 +213,17 @@ async def run():
     # обычная игра — без рабочего листа
     c = Fake([ORDER, PAY, CHECK]); b = Bot(c, False)
     await b.command(cmd("+ Попкорн")); assert "абочий лист" not in c.log[0][1] and names(c) == ["файл88"]
+    # «Солнечная система»: файл из канала один раз, ссылка на страницу, без рабочего листа
+    SOLN = "Солнечная система — космическая игра для 1–4 классов"
+    broken[:] = []
+    PR.setdefault(SOLN, "🇰🇿 2 000 ₸")
+    for command, hist in (("+", [msg("КОСМОС"), PAY, CHECK]), ("+ Солнечная система", [PAY, CHECK])):
+        c = Fake(hist); b = Bot(c, False)
+        await b.command(cmd(command))
+        assert c.log[0][1].startswith(delivery.DELIVERED) and "/a/solnechnaya-sistema/komplekt.html" in c.log[0][1], c.log
+        assert "абочий лист" not in c.log[0][1] and not any(x[0] == "me" for x in c.log), c.log
+        assert "файл288" in names(c), names(c)
+    assert "абочий лист" not in texts.pick_reply("космос", PR)[1]
     # на вопрос о цене бот говорит и про лист
     for q in ("ЦВЕТОК", "сколько стоит строение цветка?", "есть про опыление?"):
         r = texts.pick_reply(q, PR)
