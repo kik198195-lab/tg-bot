@@ -227,7 +227,7 @@ async def run():
     # на вопрос о цене бот говорит и про лист
     for q in ("ЦВЕТОК", "сколько стоит строение цветка?", "есть про опыление?"):
         r = texts.pick_reply(q, PR)
-        assert r[0] == "игра" and KIT in r[1] and "рабочий лист" in r[1] and "2 500 ₸" in r[1], (q, r)
+        assert r[0] == "игра" and KIT in r[1] and "рабочий лист" in r[1] and "2 000 ₸" in r[1], (q, r)
     assert "рабочий лист" not in texts.pick_reply("Попкорн", PR)[1] and KIT not in texts.pick_reply("короны 5 цветов", PR)[1]
     delivery.download = load; delivery.LINKS.clear(); delivery.LINKS.update(old); deleted[1:] = []
 
